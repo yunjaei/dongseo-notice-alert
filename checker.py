@@ -19,16 +19,20 @@ CATEGORIES = [
     {"name": "컴공 학과공지", "base_url": "https://uni.dongseo.ac.kr/computereng/index.php",    "pcode": "MN4000017", "emoji": "\U0001f4bb"},
 ]
 
-HIGHLIGHT_KEYWORDS = [
-    "장학금", "인턴", "공모전", "대회", "특강", "채용",
-    "봉사", "해외", "교환학생", "멘토", "프로그램",
-]
-
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
-SEEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen_posts.json")
-FAIL_COUNT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fail_count.json")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SEEN_FILE = os.path.join(BASE_DIR, "seen_posts.json")
+FAIL_COUNT_FILE = os.path.join(BASE_DIR, "fail_count.json")
+KEYWORDS_FILE = os.path.join(BASE_DIR, "keywords.json")
+
+
+def load_keywords():
+    if os.path.exists(KEYWORDS_FILE):
+        with open(KEYWORDS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
 
 
 def load_seen():
@@ -114,9 +118,9 @@ def fetch_posts(base_url, pcode):
     return posts
 
 
-def matches_keywords(title):
+def matches_keywords(title, keywords):
     title_lower = title.lower()
-    return [kw for kw in HIGHLIGHT_KEYWORDS if kw in title_lower]
+    return [kw for kw in keywords if kw in title_lower]
 
 
 def send_telegram(message):
@@ -139,13 +143,13 @@ def send_telegram(message):
     return False
 
 
-def format_message(cat, new_posts):
+def format_message(cat, new_posts, keywords):
     emoji = cat["emoji"]
     label = cat["name"]
 
     if len(new_posts) == 1:
         p = new_posts[0]
-        matched = matches_keywords(p["title"])
+        matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
         kw_tag = f"\n\U0001f3af 키워드: {', '.join(matched)}" if matched else ""
         return (
@@ -159,7 +163,7 @@ def format_message(cat, new_posts):
     lines = [f"{emoji} <b>[동서대 {label}]</b> 새 글 {len(new_posts)}개\n"]
     for i, p in enumerate(new_posts[:5], 1):
         title = p["title"][:80]
-        matched = matches_keywords(p["title"])
+        matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
         date_info = f" ({p['date']})" if p["date"] else ""
         lines.append(f"{i}. {star}<a href=\"{p['url']}\">{title}</a>{date_info}")
@@ -171,8 +175,11 @@ def format_message(cat, new_posts):
 def main():
     seen = load_seen()
     fail_counts = load_fail_count()
+    keywords = load_keywords()
     new_count = 0
     is_first_run = len(seen) == 0
+
+    print(f"관심 키워드: {', '.join(keywords)}" if keywords else "관심 키워드: 없음")
 
     for cat in CATEGORIES:
         key = cat["pcode"]
@@ -204,10 +211,10 @@ def main():
             print(f"  -> 첫 실행: {len(posts)}개 기존 글 등록 (알림 생략)")
         elif new_posts:
             for p in new_posts:
-                matched = matches_keywords(p["title"])
+                matched = matches_keywords(p["title"], keywords)
                 tag = f" [키워드: {', '.join(matched)}]" if matched else ""
                 print(f"  -> 새 글 발견: {p['title']}{tag}")
-            msg = format_message(cat, new_posts)
+            msg = format_message(cat, new_posts, keywords)
             send_telegram(msg)
             for p in new_posts:
                 seen[key].append(p["idx"])
