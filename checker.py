@@ -9,25 +9,15 @@ from datetime import datetime
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-BASE_URL = "https://www.dongseo.ac.kr/kr/"
-
-CATEGORIES = {
-    "학사": "MN2000194",
-    "공지/행사": "MN2000191",
-    "장학": "MN2000195",
-    "취업": "job_plus",
-    "모집": "MN2000197",
-    "입찰": "MN2000196",
-}
-
-CATEGORY_EMOJI = {
-    "학사": "📚",
-    "공지/행사": "📢",
-    "장학": "💰",
-    "취업": "💼",
-    "모집": "📋",
-    "입찰": "🏗️",
-}
+CATEGORIES = [
+    {"name": "학사",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000194", "emoji": "\U0001f4da"},
+    {"name": "공지/행사", "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000191", "emoji": "\U0001f4e2"},
+    {"name": "장학",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000195", "emoji": "\U0001f4b0"},
+    {"name": "취업",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "job_plus",  "emoji": "\U0001f4bc"},
+    {"name": "모집",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000197", "emoji": "\U0001f4cb"},
+    {"name": "입찰",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000196", "emoji": "\U0001f3d7️"},
+    {"name": "컴공 학과공지", "base_url": "https://uni.dongseo.ac.kr/computereng/index.php", "pcode": "MN4000017", "emoji": "\U0001f4bb"},
+]
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -47,8 +37,8 @@ def save_seen(seen):
         json.dump(seen, f, ensure_ascii=False, indent=2)
 
 
-def fetch_posts(pcode):
-    url = f"{BASE_URL}?pCode={pcode}"
+def fetch_posts(base_url, pcode):
+    url = f"{base_url}?pCode={pcode}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -56,7 +46,7 @@ def fetch_posts(pcode):
     }
 
     session = requests.Session()
-    session.get(BASE_URL, headers=headers, timeout=10)
+    session.get(base_url, headers=headers, timeout=10)
     resp = session.get(url, headers=headers, timeout=15)
     resp.raise_for_status()
     resp.encoding = resp.apparent_encoding
@@ -90,7 +80,7 @@ def fetch_posts(pcode):
                 author = cells[-3].get_text(strip=True)
                 date_text = cells[-2].get_text(strip=True)
 
-        detail_url = f"{BASE_URL}?pCode={pcode}&mode=view&idx={idx}"
+        detail_url = f"{base_url}?pCode={pcode}&mode=view&idx={idx}"
         posts.append({
             "idx": idx,
             "title": title,
@@ -122,20 +112,21 @@ def send_telegram(message):
     return False
 
 
-def format_message(category, new_posts):
-    emoji = CATEGORY_EMOJI.get(category, "📌")
+def format_message(cat, new_posts):
+    emoji = cat["emoji"]
+    label = cat["name"]
 
     if len(new_posts) == 1:
         p = new_posts[0]
         return (
-            f"{emoji} <b>[동서대 {category}] 새 글</b>\n\n"
-            f"📌 <b>{p['title'][:80]}</b>\n"
-            f"📅 {p['date']}\n"
+            f"{emoji} <b>[동서대 {label}] 새 글</b>\n\n"
+            f"\U0001f4cc <b>{p['title'][:80]}</b>\n"
+            f"\U0001f4c5 {p['date']}\n"
             f"✍️ {p['author']}\n\n"
-            f"🔗 <a href=\"{p['url']}\">바로가기</a>"
+            f"\U0001f517 <a href=\"{p['url']}\">바로가기</a>"
         )
 
-    lines = [f"{emoji} <b>[동서대 {category}]</b> 새 글 {len(new_posts)}개\n"]
+    lines = [f"{emoji} <b>[동서대 {label}]</b> 새 글 {len(new_posts)}개\n"]
     for i, p in enumerate(new_posts[:5], 1):
         title = p["title"][:80]
         date_info = f" ({p['date']})" if p["date"] else ""
@@ -150,31 +141,32 @@ def main():
     new_count = 0
     is_first_run = len(seen) == 0
 
-    for cat_name, pcode in CATEGORIES.items():
-        if pcode not in seen:
-            seen[pcode] = []
+    for cat in CATEGORIES:
+        key = cat["pcode"]
+        if key not in seen:
+            seen[key] = []
 
         try:
-            posts = fetch_posts(pcode)
+            posts = fetch_posts(cat["base_url"], cat["pcode"])
         except Exception as e:
-            print(f"[오류] {cat_name} ({pcode}) 스크래핑 실패: {e}")
+            print(f"[오류] {cat['name']} ({key}) 스크래핑 실패: {e}")
             continue
 
-        print(f"[{cat_name}] {len(posts)}개 게시글 확인")
+        print(f"[{cat['name']}] {len(posts)}개 게시글 확인")
 
-        new_posts = [p for p in posts if p["idx"] not in seen[pcode]]
+        new_posts = [p for p in posts if p["idx"] not in seen[key]]
 
         if is_first_run:
-            seen[pcode] = [p["idx"] for p in posts]
+            seen[key] = [p["idx"] for p in posts]
             print(f"  -> 첫 실행: {len(posts)}개 기존 글 등록 (알림 생략)")
         elif new_posts:
             for p in new_posts:
                 print(f"  -> 새 글 발견: {p['title']}")
-            msg = format_message(cat_name, new_posts)
+            msg = format_message(cat, new_posts)
             send_telegram(msg)
             for p in new_posts:
-                seen[pcode].append(p["idx"])
-            seen[pcode] = seen[pcode][-200:]
+                seen[key].append(p["idx"])
+            seen[key] = seen[key][-200:]
             new_count += len(new_posts)
         else:
             print(f"  -> 새 글 없음")
