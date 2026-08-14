@@ -10,19 +10,25 @@ from datetime import datetime
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 CATEGORIES = [
-    {"name": "학사",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000194", "emoji": "\U0001f4da"},
-    {"name": "공지/행사", "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000191", "emoji": "\U0001f4e2"},
-    {"name": "장학",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000195", "emoji": "\U0001f4b0"},
-    {"name": "취업",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "job_plus",  "emoji": "\U0001f4bc"},
-    {"name": "모집",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000197", "emoji": "\U0001f4cb"},
-    {"name": "입찰",     "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000196", "emoji": "\U0001f3d7️"},
-    {"name": "컴공 학과공지", "base_url": "https://uni.dongseo.ac.kr/computereng/index.php", "pcode": "MN4000017", "emoji": "\U0001f4bb"},
+    {"name": "학사",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000194", "emoji": "\U0001f4da"},
+    {"name": "공지/행사",   "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000191", "emoji": "\U0001f4e2"},
+    {"name": "장학",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000195", "emoji": "\U0001f4b0"},
+    {"name": "취업",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "job_plus",  "emoji": "\U0001f4bc"},
+    {"name": "모집",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000197", "emoji": "\U0001f4cb"},
+    {"name": "입찰",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000196", "emoji": "\U0001f3d7️"},
+    {"name": "컴공 학과공지", "base_url": "https://uni.dongseo.ac.kr/computereng/index.php",    "pcode": "MN4000017", "emoji": "\U0001f4bb"},
+]
+
+HIGHLIGHT_KEYWORDS = [
+    "장학금", "인턴", "공모전", "대회", "특강", "채용",
+    "봉사", "해외", "교환학생", "멘토", "프로그램",
 ]
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 SEEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen_posts.json")
+FAIL_COUNT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fail_count.json")
 
 
 def load_seen():
@@ -35,6 +41,18 @@ def load_seen():
 def save_seen(seen):
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(seen, f, ensure_ascii=False, indent=2)
+
+
+def load_fail_count():
+    if os.path.exists(FAIL_COUNT_FILE):
+        with open(FAIL_COUNT_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def save_fail_count(counts):
+    with open(FAIL_COUNT_FILE, "w", encoding="utf-8") as f:
+        json.dump(counts, f, ensure_ascii=False, indent=2)
 
 
 def fetch_posts(base_url, pcode):
@@ -55,14 +73,21 @@ def fetch_posts(base_url, pcode):
     posts = []
     seen_idx = set()
 
-    for link in soup.find_all("a", href=True):
-        href = link["href"]
-        if "mode=view" not in href or "idx=" not in href:
+    rows = soup.select("table tr")
+    for row in rows:
+        link = row.select_one("a[href*='mode=view'][href*='idx=']")
+        if not link:
             continue
 
+        href = link["href"]
         idx = href.split("idx=")[-1].split("&")[0].split("#")[0]
         if not idx.isdigit() or idx in seen_idx:
             continue
+
+        cells = row.select("td")
+        if len(cells) < 3:
+            continue
+
         seen_idx.add(idx)
 
         for img in link.find_all("img"):
@@ -73,12 +98,9 @@ def fetch_posts(base_url, pcode):
 
         date_text = ""
         author = ""
-        row = link.find_parent("tr")
-        if row:
-            cells = row.find_all("td")
-            if len(cells) >= 4:
-                author = cells[-3].get_text(strip=True)
-                date_text = cells[-2].get_text(strip=True)
+        if len(cells) >= 4:
+            author = cells[-3].get_text(strip=True)
+            date_text = cells[-2].get_text(strip=True)
 
         detail_url = f"{base_url}?pCode={pcode}&mode=view&idx={idx}"
         posts.append({
@@ -90,6 +112,11 @@ def fetch_posts(base_url, pcode):
         })
 
     return posts
+
+
+def matches_keywords(title):
+    title_lower = title.lower()
+    return [kw for kw in HIGHLIGHT_KEYWORDS if kw in title_lower]
 
 
 def send_telegram(message):
@@ -118,19 +145,24 @@ def format_message(cat, new_posts):
 
     if len(new_posts) == 1:
         p = new_posts[0]
+        matched = matches_keywords(p["title"])
+        star = "⭐ " if matched else ""
+        kw_tag = f"\n\U0001f3af 키워드: {', '.join(matched)}" if matched else ""
         return (
             f"{emoji} <b>[동서대 {label}] 새 글</b>\n\n"
-            f"\U0001f4cc <b>{p['title'][:80]}</b>\n"
+            f"{star}\U0001f4cc <b>{p['title'][:80]}</b>\n"
             f"\U0001f4c5 {p['date']}\n"
-            f"✍️ {p['author']}\n\n"
+            f"✍️ {p['author']}{kw_tag}\n\n"
             f"\U0001f517 <a href=\"{p['url']}\">바로가기</a>"
         )
 
     lines = [f"{emoji} <b>[동서대 {label}]</b> 새 글 {len(new_posts)}개\n"]
     for i, p in enumerate(new_posts[:5], 1):
         title = p["title"][:80]
+        matched = matches_keywords(p["title"])
+        star = "⭐ " if matched else ""
         date_info = f" ({p['date']})" if p["date"] else ""
-        lines.append(f"{i}. <a href=\"{p['url']}\">{title}</a>{date_info}")
+        lines.append(f"{i}. {star}<a href=\"{p['url']}\">{title}</a>{date_info}")
     if len(new_posts) > 5:
         lines.append(f"\n... 외 {len(new_posts) - 5}개")
     return "\n".join(lines)
@@ -138,6 +170,7 @@ def format_message(cat, new_posts):
 
 def main():
     seen = load_seen()
+    fail_counts = load_fail_count()
     new_count = 0
     is_first_run = len(seen) == 0
 
@@ -148,8 +181,18 @@ def main():
 
         try:
             posts = fetch_posts(cat["base_url"], cat["pcode"])
+            if key in fail_counts:
+                del fail_counts[key]
         except Exception as e:
             print(f"[오류] {cat['name']} ({key}) 스크래핑 실패: {e}")
+            fail_counts[key] = fail_counts.get(key, 0) + 1
+            if fail_counts[key] == 3:
+                send_telegram(
+                    f"⚠️ <b>[봇 점검 필요]</b>\n\n"
+                    f"{cat['emoji']} {cat['name']} 카테고리 스크래핑이 3회 연속 실패했습니다.\n"
+                    f"사이트 구조 변경 또는 서버 문제일 수 있습니다.\n\n"
+                    f"오류: {e}"
+                )
             continue
 
         print(f"[{cat['name']}] {len(posts)}개 게시글 확인")
@@ -161,7 +204,9 @@ def main():
             print(f"  -> 첫 실행: {len(posts)}개 기존 글 등록 (알림 생략)")
         elif new_posts:
             for p in new_posts:
-                print(f"  -> 새 글 발견: {p['title']}")
+                matched = matches_keywords(p["title"])
+                tag = f" [키워드: {', '.join(matched)}]" if matched else ""
+                print(f"  -> 새 글 발견: {p['title']}{tag}")
             msg = format_message(cat, new_posts)
             send_telegram(msg)
             for p in new_posts:
@@ -174,6 +219,7 @@ def main():
         time.sleep(1)
 
     save_seen(seen)
+    save_fail_count(fail_counts)
 
     if is_first_run:
         print(f"\n첫 실행 완료! 기존 게시글을 등록했습니다. 다음 실행부터 새 글 알림이 전송됩니다.")

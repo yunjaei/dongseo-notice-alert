@@ -2,7 +2,7 @@ name: 동서대 공지사항 체크
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add seen_posts.json
+          git add seen_posts.json fail_count.json
           git diff --cached --quiet || git commit -m "chore: update seen posts"
           git push

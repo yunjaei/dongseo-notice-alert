@@ -1,0 +1,35 @@
+# Dsu Notice Alert
+
+동서대학교 공지사항 새글 알림 Telegram 봇.
+
+## 구조
+
+- `checker.py` — 메인 스크립트. 공지사항 스크래핑 → 새 글 감지 → Telegram 전송
+- `seen_posts.json` — 이미 확인한 게시글 ID 저장 (pcode별). GitHub Actions가 git commit으로 영구 보존
+- `.github/workflows/check-notices.yml` — 10분 간격 cron 실행
+
+## 모니터링 대상
+
+동서대 공지사항 6개 카테고리(학사, 공지/행사, 장학, 취업, 모집, 입찰) + 컴퓨터공학과 학과공지.
+`CATEGORIES` 리스트에 `base_url`, `pcode`, `name`, `emoji`를 추가하면 카테고리 확장 가능.
+
+## 핵심 로직
+
+- 첫 실행 시 기존 게시글 등록만 하고 알림 생략 (is_first_run 분기)
+- 게시글 고유 식별: `idx` 파라미터 (게시글 번호)
+- 상태 저장: pcode를 key로 idx 목록 저장, 최근 200개만 유지
+- Windows 콘솔 인코딩: sys.stdout을 UTF-8로 래핑 (cp949 이모지 깨짐 방지)
+
+## 환경변수
+
+- `TELEGRAM_BOT_TOKEN` — Telegram 봇 토큰
+- `TELEGRAM_CHAT_ID` — 알림 받을 채팅 ID
+
+## 로컬 테스트
+
+```
+pip install -r requirements.txt
+python checker.py
+```
+
+환경변수 없이 실행하면 알림 내용이 콘솔에만 출력됨.
