@@ -2,7 +2,7 @@ name: 동서대 공지사항 체크
 
 on:
   schedule:
-    - cron: '0 0-12 * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 permissions:
