@@ -7,7 +7,7 @@
 - `checker.py` — 메인 스크립트. 공지사항 스크래핑 → 새 글 감지 → Telegram 전송
 - `seen_posts.json` — 이미 확인한 게시글 ID 저장 (pcode별). GitHub Actions가 git commit으로 영구 보존
 - `fail_count.json` — 카테고리별 스크래핑 연속 실패 횟수. 3회 연속 실패 시 Telegram 점검 알림
-- `.github/workflows/check-notices.yml` — 1시간 간격 cron 실행
+- `.github/workflows/check-notices.yml` — 외부 cron-job.org에서 workflow_dispatch로 트리거 (평일 30분 간격)
 
 ## 모니터링 대상
 

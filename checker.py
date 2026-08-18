@@ -143,7 +143,7 @@ def send_telegram(message):
     return False
 
 
-def format_message(cat, new_posts, keywords):
+def format_messages(cat, new_posts, keywords):
     emoji = cat["emoji"]
     label = cat["name"]
 
@@ -152,24 +152,32 @@ def format_message(cat, new_posts, keywords):
         matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
         kw_tag = f"\n\U0001f3af 키워드: {', '.join(matched)}" if matched else ""
-        return (
+        return [(
             f"{emoji} <b>[동서대 {label}] 새 글</b>\n\n"
             f"{star}\U0001f4cc <b>{p['title'][:80]}</b>\n"
             f"\U0001f4c5 {p['date']}\n"
             f"✍️ {p['author']}{kw_tag}\n\n"
             f"\U0001f517 <a href=\"{p['url']}\">바로가기</a>"
-        )
+        )]
 
-    lines = [f"{emoji} <b>[동서대 {label}]</b> 새 글 {len(new_posts)}개\n"]
-    for i, p in enumerate(new_posts[:5], 1):
+    messages = []
+    header = f"{emoji} <b>[동서대 {label}]</b> 새 글 {len(new_posts)}개\n"
+    lines = [header]
+    for i, p in enumerate(new_posts, 1):
         title = p["title"][:80]
         matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
         date_info = f" ({p['date']})" if p["date"] else ""
-        lines.append(f"{i}. {star}<a href=\"{p['url']}\">{title}</a>{date_info}")
-    if len(new_posts) > 5:
-        lines.append(f"\n... 외 {len(new_posts) - 5}개")
-    return "\n".join(lines)
+        line = f"{i}. {star}<a href=\"{p['url']}\">{title}</a>{date_info}"
+        candidate = "\n".join(lines + [line])
+        if len(candidate) > 4000:
+            messages.append("\n".join(lines))
+            lines = [f"{emoji} <b>[동서대 {label}]</b> 계속...\n", line]
+        else:
+            lines.append(line)
+    if lines:
+        messages.append("\n".join(lines))
+    return messages
 
 
 def main():
@@ -214,8 +222,9 @@ def main():
                 matched = matches_keywords(p["title"], keywords)
                 tag = f" [키워드: {', '.join(matched)}]" if matched else ""
                 print(f"  -> 새 글 발견: {p['title']}{tag}")
-            msg = format_message(cat, new_posts, keywords)
-            send_telegram(msg)
+            for msg in format_messages(cat, new_posts, keywords):
+                send_telegram(msg)
+                time.sleep(0.5)
             for p in new_posts:
                 seen[key].append(p["idx"])
             seen[key] = seen[key][-200:]
