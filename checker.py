@@ -337,45 +337,107 @@ def main():
         print(f"\n새 글 {new_count}개 알림 전송 완료!")
 
 
+def telegram_echo(text, parse_mode):
+    """테스트용: 보내고 텔레그램이 돌려준 '화면에 보이는 글자'와 링크 수를 돌려줌. 실패하면 (None, 0)"""
+    data = {"chat_id": TELEGRAM_CHAT_ID, "text": text, "disable_web_page_preview": True}
+    if parse_mode:
+        data["parse_mode"] = parse_mode
+    try:
+        resp = requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
+                             json=data, timeout=10)
+    except requests.RequestException as e:
+        print(f"  네트워크 오류: {e}")
+        return None, 0
+    if resp.status_code != 200:
+        print(f"  거부됨 {resp.status_code}: {resp.text}")
+        return None, 0
+    result = resp.json()["result"]
+    links = [e for e in result.get("entities", []) if e["type"] == "text_link"]
+    return result["text"], len(links)
+
+
+# 기호별 테스트 제목. 공지 제목에 나올 수 있는 기호를 묶었음
+TEST_TITLES = [
+    ("꺾쇠", "<2026 교육> 모집 < 꿈날개 > 안내"),
+    ("앰퍼샌드", "R&D 사업 & Life & Career 세미나"),
+    ("표시 글자처럼 생긴 글", "&lt; &gt; &amp; &nbsp; &#60; &quot; 그대로 보여야 함"),
+    ("따옴표", "\"큰따옴표\" '작은따옴표' “둥근” ‘둥근’"),
+    ("태그처럼 생긴 글", "<b>굵게</b> <a href=\"x\">링크</a> <br> </i> 글자로 보여야 함"),
+    ("수학 기호", "1 < 2 > 0, a<=b, a=>b, 3<5&&6>4, -> <-"),
+    ("마크다운 기호", "*별표* _밑줄_ `백틱` [대괄호](괄호) ~물결~ \역슬래시 #샵 |파이프|"),
+    ("여러 괄호", "〈홑화살〉 《겹화살》 「낫표」 『겹낫표』 【대괄호】 ＜전각＞ ＆전각 {중괄호}"),
+    ("특수 문자", "★☆※○●◎◆□■△▲→←↑↓♥ ① ㈜ ℃ … · ~ ^ % $ @ ! ? ; : = + /"),
+    ("이모지", "🎉✨📢 이모지 🇰🇷 👩‍💻"),
+    ("80자 자르기 경계", "가" * 65 + "&<>" + "잘려야 하는 뒷부분"),  # 머리말 13자 + 65자 → 79·80번째가 &<, > 부터 잘림
+]
+
+
 def run_send_test():
-    """실제 텔레그램으로 테스트 메시지 2개를 보내 전송 방식을 확인. seen 기록은 건드리지 않음.
+    """실제 텔레그램으로 테스트 메시지를 보내 전송 방식을 확인. seen 기록은 건드리지 않음.
     Actions에서 test 입력을 켜고 실행하면 이 함수가 돎"""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         print("[테스트] 토큰/채팅ID가 없어 테스트할 수 없음")
         return False
-    sample = {
-        "idx": "0",
-        "title": "[테스트] <2026 특수 기호 확인> Life & Career 세미나 (실제 공지 아님)",
-        "date": datetime.now().strftime("%Y-%m-%d"),
-        "author": "알림 봇",
-        "url": "https://www.dongseo.ac.kr/kr/?pCode=MN2000194&mode=view&idx=0",
-    }
-    cat = {"name": "전송 테스트", "emoji": "\U0001f9ea"}
+    today = datetime.now().strftime("%Y-%m-%d")
+    url = "https://www.dongseo.ac.kr/kr/?pCode=MN2000194&mode=view&idx=0"
+    samples = [
+        {"idx": str(i), "title": f"[{name}] {title}", "date": today, "author": "", "url": url}
+        for i, (name, title) in enumerate(TEST_TITLES)
+    ]
+    cat = {"name": "전송 테스트 (실제 공지 아님)", "emoji": "\U0001f9ea"}
     results = []
 
-    # 1) 특수 기호를 바꾼 HTML 메시지가 첫 시도에 전송되는가 (개선 ①)
-    msg, _ = format_messages(cat, [sample], [])[0]
-    ok1 = post_telegram(msg, "HTML")
-    print(f"[테스트 1] 특수 기호를 바꾼 HTML 전송: {'성공' if ok1 else '실패'}")
-    results.append(ok1)
+    def check(name, ok):
+        print(f"[테스트] {name}: {'통과' if ok else '실패'}")
+        results.append(ok)
+
+    def titles_shown(shown):
+        missing = [p["title"][:80] for p in samples if p["title"][:80] not in shown]
+        for t in missing:
+            print(f"  화면 글자에 없음: {t}")
+        return not missing
+
+    # 1) 새 글 1개 알림 모양 (꺾쇠 + 앰퍼샌드 제목)
+    one = dict(samples[0], author="알림 봇")
+    msg, _ = format_messages(cat, [one], [])[0]
+    shown, links = telegram_echo(msg, "HTML")
+    check("1. 새 글 1개 알림이 HTML로 전송", shown is not None)
+    check("1. 제목이 원래 글자 그대로 보임", shown is not None and one["title"][:80] in shown)
+    check("1. 바로가기 링크 1개", links == 1)
     time.sleep(1)
 
-    # 2) 바꾸지 않은 '<'가 든 HTML은 거부되고 (실패 원인 재현), 일반 글자 재전송은 성공하는가 (개선 ③)
-    raw = (
-        f"\U0001f9ea <b>[동서대 전송 테스트] 일반 글자 재전송 확인</b>\n\n"
-        f"\U0001f4cc <b>{sample['title']}</b>\n"
-        f"\U0001f517 <a href=\"{sample['url']}\">바로가기</a>"
-    )
-    rejected = not post_telegram(raw, "HTML")
-    print(f"[테스트 2-가] 바꾸지 않은 '<' HTML 거부됨: {'예' if rejected else '아니오'}")
-    results.append(rejected)
+    # 2) 새 글 여러 개 알림 모양에 모든 기호 제목을 담음
+    msg, _ = format_messages(cat, samples, [])[0]
+    shown, links = telegram_echo(msg, "HTML")
+    check(f"2. 기호 {len(samples)}종 묶음 알림이 HTML로 전송", shown is not None)
+    if shown is None:
+        # 어느 기호가 문제인지 하나씩 보냄
+        for p in samples:
+            m, _ = format_messages(cat, [p], [])[0]
+            s, _ = telegram_echo(m, "HTML")
+            print(f"  하나씩: {p['title'][:30]} → {'성공' if s is not None else '실패'}")
+            time.sleep(1)
+    else:
+        check("2. 모든 제목이 원래 글자 그대로 보임 (80자에서 자름)", titles_shown(shown))
+        check(f"2. 제목 링크 {len(samples)}개", links == len(samples))
     time.sleep(1)
-    ok2 = post_telegram(to_plain_text(raw), None)
-    print(f"[테스트 2-나] 일반 글자 재전송: {'성공' if ok2 else '실패'}")
-    results.append(ok2)
+
+    # 3) 바꾸지 않은 '<'가 든 HTML은 거부됨 (실패 원인 재현)
+    raw = f"\U0001f9ea <b>[동서대 전송 테스트]</b>\n\U0001f4cc <b>{samples[0]['title']}</b>"
+    shown, _ = telegram_echo(raw, "HTML")
+    check("3. 기호를 바꾸지 않은 HTML은 거부됨 (원인 재현)", shown is None)
+    time.sleep(1)
+
+    # 4) HTML이 거부될 때 보내는 일반 글자 메시지에서도 모든 기호가 그대로 보임
+    msg, _ = format_messages(cat, samples, [])[0]
+    plain = "[일반 글자 재전송 확인]\n" + to_plain_text(msg)
+    shown, _ = telegram_echo(plain, None)
+    check("4. 일반 글자 재전송 성공", shown is not None)
+    check("4. 일반 글자에서도 모든 제목이 그대로 보임", shown is not None and titles_shown(shown))
+    check("4. 일반 글자에 링크 주소가 남음", shown is not None and url in shown)
 
     passed = all(results)
-    print(f"\n[테스트 결과] {'모두 통과' if passed else '실패 있음'}")
+    print(f"\n[테스트 결과] {'모두 통과' if passed else '실패 있음'} ({sum(results)}/{len(results)})")
     return passed
 
 
