@@ -20,9 +20,11 @@
 1. 외부 cron 서비스(cron-job.org)가 **평일 30분마다** GitHub Actions를 트리거
 2. `seen_posts.json`에 저장된 기존 게시글 ID와 비교
 3. 새 글이 발견되면 Telegram Bot API로 푸시 알림 전송 (다수 시 자동 분할)
+   - 제목의 `<`, `>`, `&`는 글자로 바꿔 보냄 (그대로 보내면 텔레그램이 메시지를 거부함)
+   - HTML 형식이 거부되면 일반 글자로 한 번 더 보냄
 4. 관심 키워드(장학금, 인턴, 공모전 등)에 해당하는 글은 ⭐ 표시로 강조
-5. 확인한 게시글 ID를 git commit으로 영구 저장
-6. 스크래핑이 3회 연속 실패하면 Telegram으로 점검 알림 전송
+5. 전송에 성공한 게시글 ID만 git commit으로 영구 저장 (실패한 글은 다음 실행에서 다시 보냄)
+6. 스크래핑이 3회 연속 실패하거나, 같은 글의 전송이 3회 연속 실패하면 Telegram으로 점검 알림 전송
 
 ## 설정
 
@@ -75,7 +77,7 @@ dongseo-notice-alert/
 ├── checker.py              ← 메인 스크립트 (스크래핑 + 알림)
 ├── keywords.json           ← 관심 키워드 목록
 ├── seen_posts.json         ← 이미 확인한 게시글 ID 저장
-├── fail_count.json         ← 스크래핑 실패 횟수 기록
+├── fail_count.json         ← 스크래핑·전송 실패 횟수 기록
 ├── requirements.txt        ← Python 라이브러리 목록
 ├── .gitignore              ← git에서 제외할 파일 목록
 ├── CLAUDE.md               ← Claude 작업용 프로젝트 설명

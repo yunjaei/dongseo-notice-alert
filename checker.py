@@ -1,5 +1,7 @@
+import html
 import json
 import os
+import re
 import sys
 import io
 import time
@@ -127,61 +129,115 @@ def matches_keywords(title, keywords):
     return [kw for kw in keywords if kw in title_lower]
 
 
-def send_telegram(message):
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        print(f"[알림 미전송 - 토큰/채팅ID 없음]\n{message}\n")
-        return False
+def to_plain_text(message):
+    """HTML 메시지를 일반 글자로 바꿈. 링크는 '글자 (주소)' 모양으로 남김"""
+    text = re.sub(r'<a href="([^"]*)">(.*?)</a>', r"\2 (\1)", message, flags=re.S)
+    text = re.sub(r"</?b>", "", text)
+    return html.unescape(text)
 
+
+def post_telegram(text, parse_mode):
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     data = {
         "chat_id": TELEGRAM_CHAT_ID,
-        "text": message,
-        "parse_mode": "HTML",
+        "text": text,
         "disable_web_page_preview": True,
     }
-    resp = requests.post(url, json=data, timeout=10)
+    if parse_mode:
+        data["parse_mode"] = parse_mode
+    try:
+        resp = requests.post(url, json=data, timeout=10)
+    except requests.RequestException as e:
+        print(f"[텔레그램 전송 실패] 네트워크 오류: {e}")
+        return False
     if resp.status_code == 200:
-        print("[텔레그램 전송 완료]")
         return True
     print(f"[텔레그램 전송 실패] {resp.status_code}: {resp.text}")
     return False
 
 
+def send_telegram(message):
+    """HTML로 보내고, 거부되면 일반 글자로 한 번 더 보냄. 둘 다 실패하면 False"""
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        # 로컬 테스트: 보내지 않고 화면에만 출력하며, 보낸 것으로 침
+        print(f"[알림 미전송 - 토큰/채팅ID 없음]\n{message}\n")
+        return True
+
+    if post_telegram(message, "HTML"):
+        print("[텔레그램 전송 완료]")
+        return True
+    if post_telegram(to_plain_text(message), None):
+        print("[텔레그램 전송 완료 - 일반 글자로 다시 보냄]")
+        return True
+    return False
+
+
+def esc(text):
+    """게시판 글자를 텔레그램 HTML 메시지에 넣을 수 있게 바꿈 (<, >, & → &lt; &gt; &amp;)"""
+    return html.escape(text, quote=False)
+
+
+def link_url(url):
+    """링크 주소는 &를 그대로 둠 (그대로 둔 주소로 정상 전송된 기록이 있음). 따옴표·꺾쇠만 막음"""
+    return url.replace('"', "%22").replace("<", "%3C").replace(">", "%3E")
+
+
 def format_messages(cat, new_posts, keywords):
+    """(메시지, 그 메시지에 담긴 글 목록) 쌍의 목록을 돌려줌"""
     emoji = cat["emoji"]
-    label = cat["name"]
+    label = esc(cat["name"])
 
     if len(new_posts) == 1:
         p = new_posts[0]
         matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
-        kw_tag = f"\n\U0001f3af 키워드: {', '.join(matched)}" if matched else ""
-        author_line = f"\n✍️ {p['author']}" if p["author"] else ""
+        kw_tag = f"\n\U0001f3af 키워드: {esc(', '.join(matched))}" if matched else ""
+        author_line = f"\n✍️ {esc(p['author'])}" if p["author"] else ""
+        # 80자로 먼저 자른 뒤 바꿔야 &lt; 같은 표시가 중간에 잘리지 않음
         return [(
             f"{emoji} <b>[동서대 {label}] 새 글</b>\n\n"
-            f"{star}\U0001f4cc <b>{p['title'][:80]}</b>\n"
-            f"\U0001f4c5 {p['date']}{author_line}{kw_tag}\n\n"
-            f"\U0001f517 <a href=\"{p['url']}\">바로가기</a>"
+            f"{star}\U0001f4cc <b>{esc(p['title'][:80])}</b>\n"
+            f"\U0001f4c5 {esc(p['date'])}{author_line}{kw_tag}\n\n"
+            f"\U0001f517 <a href=\"{link_url(p['url'])}\">바로가기</a>",
+            [p],
         )]
 
     messages = []
     header = f"{emoji} <b>[동서대 {label}]</b> 새 글 {len(new_posts)}개\n"
     lines = [header]
+    batch = []
     for i, p in enumerate(new_posts, 1):
-        title = p["title"][:80]
+        title = esc(p["title"][:80])
         matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
-        date_info = f" ({p['date']})" if p["date"] else ""
-        line = f"{i}. {star}<a href=\"{p['url']}\">{title}</a>{date_info}"
+        date_info = f" ({esc(p['date'])})" if p["date"] else ""
+        line = f"{i}. {star}<a href=\"{link_url(p['url'])}\">{title}</a>{date_info}"
         candidate = "\n".join(lines + [line])
         if len(candidate) > 4000:
-            messages.append("\n".join(lines))
+            messages.append(("\n".join(lines), batch))
             lines = [f"{emoji} <b>[동서대 {label}]</b> 계속...\n", line]
+            batch = [p]
         else:
             lines.append(line)
-    if lines:
-        messages.append("\n".join(lines))
+            batch.append(p)
+    if batch:
+        messages.append(("\n".join(lines), batch))
     return messages
+
+
+def warn_send_failure(cat, p):
+    """같은 글이 3회 연속 전송 실패하면 점검 알림. 같은 문제를 피하려고 일반 글자로 보냄"""
+    text = (
+        f"⚠️ [봇 점검 필요]\n\n"
+        f"{cat['emoji']} {cat['name']} 새 글 알림이 3회 연속 전송에 실패했습니다.\n"
+        f"Actions 실행 기록의 '[텔레그램 전송 실패]' 줄을 확인해 주세요.\n\n"
+        f"제목: {p['title']}\n"
+        f"링크: {p['url']}"
+    )
+    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+        post_telegram(text, None)
+    else:
+        print(f"[알림 미전송 - 토큰/채팅ID 없음]\n{text}\n")
 
 
 def main():
@@ -212,7 +268,7 @@ def main():
                     f"⚠️ <b>[봇 점검 필요]</b>\n\n"
                     f"{cat['emoji']} {cat['name']} 카테고리 스크래핑이 3회 연속 실패했습니다.\n"
                     f"사이트 구조 변경 또는 서버 문제일 수 있습니다.\n\n"
-                    f"오류: {e}"
+                    f"오류: {esc(str(e))}"
                 )
             continue
 
@@ -228,13 +284,26 @@ def main():
                 matched = matches_keywords(p["title"], keywords)
                 tag = f" [키워드: {', '.join(matched)}]" if matched else ""
                 print(f"  -> 새 글 발견: {p['title']}{tag}")
-            for msg in format_messages(cat, new_posts, keywords):
-                send_telegram(msg)
+            failed_idx = set()
+            for msg, batch in format_messages(cat, new_posts, keywords):
+                if send_telegram(msg):
+                    # 보낸 글만 확인함으로 기록. 실패한 글은 다음 실행에서 다시 보냄
+                    for p in batch:
+                        seen[key].append(p["idx"])
+                    new_count += len(batch)
+                else:
+                    for p in batch:
+                        failed_idx.add(p["idx"])
+                        fkey = f"send:{key}:{p['idx']}"
+                        fail_counts[fkey] = fail_counts.get(fkey, 0) + 1
+                        if fail_counts[fkey] == 3:
+                            warn_send_failure(cat, p)
                 time.sleep(0.5)
-            for p in new_posts:
-                seen[key].append(p["idx"])
             seen[key] = seen[key][-200:]
-            new_count += len(new_posts)
+            # 이번에 실패하지 않은 글의 전송 실패 횟수는 지움
+            for fkey in [k for k in fail_counts if k.startswith(f"send:{key}:")]:
+                if fkey.split(":", 2)[2] not in failed_idx:
+                    del fail_counts[fkey]
         else:
             print(f"  -> 새 글 없음")
 
