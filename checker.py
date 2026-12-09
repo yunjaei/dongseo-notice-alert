@@ -17,6 +17,7 @@ CATEGORIES = [
     {"name": "모집",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000197", "emoji": "\U0001f4cb"},
     {"name": "입찰",       "base_url": "https://www.dongseo.ac.kr/kr/",                      "pcode": "MN2000196", "emoji": "\U0001f3d7️"},
     {"name": "컴공 학과공지", "base_url": "https://uni.dongseo.ac.kr/computereng/index.php",    "pcode": "MN4000017", "emoji": "\U0001f4bb"},
+    {"name": "소프트웨어전공 공지", "base_url": "https://uni.dongseo.ac.kr/sw/index.php",       "pcode": "MN1000013", "emoji": "\U0001f5a5️"},
 ]
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
@@ -191,7 +192,9 @@ def main():
 
     for cat in CATEGORIES:
         key = cat["pcode"]
-        if key not in seen:
+        # 새로 추가된 카테고리는 기존 글을 등록만 하고 알림을 보내지 않음
+        is_new_category = key not in seen
+        if is_new_category:
             seen[key] = []
 
         try:
@@ -214,7 +217,7 @@ def main():
 
         new_posts = [p for p in posts if p["idx"] not in seen[key]]
 
-        if is_first_run:
+        if is_first_run or is_new_category:
             seen[key] = [p["idx"] for p in posts]
             print(f"  -> 첫 실행: {len(posts)}개 기존 글 등록 (알림 생략)")
         elif new_posts:
