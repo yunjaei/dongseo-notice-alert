@@ -2,6 +2,11 @@ name: 동서대 공지사항 체크
 
 on:
   workflow_dispatch:
+    inputs:
+      test:
+        description: "실제 텔레그램으로 테스트 메시지만 보내기 (공지 확인은 하지 않음)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -26,9 +31,10 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python checker.py
+        run: python checker.py ${{ inputs.test && '--test' || '' }}
 
       - name: Commit updated seen_posts.json
+        if: ${{ !inputs.test }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

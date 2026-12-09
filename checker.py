@@ -62,8 +62,22 @@ def save_fail_count(counts):
         json.dump(counts, f, ensure_ascii=False, indent=2)
 
 
-def fetch_posts(base_url, pcode):
-    url = f"{base_url}?pCode={pcode}"
+PAGES = 2  # 게시판마다 읽을 페이지 수
+
+
+def fetch_all_posts(base_url, pcode):
+    """1~PAGES 페이지를 읽어 합침. 고정 공지는 페이지마다 반복되므로 번호로 중복을 뺌"""
+    posts, seen_idx = [], set()
+    for page in range(1, PAGES + 1):
+        for p in fetch_posts(base_url, pcode, page):
+            if p["idx"] not in seen_idx:
+                seen_idx.add(p["idx"])
+                posts.append(p)
+    return posts
+
+
+def fetch_posts(base_url, pcode, page=1):
+    url = f"{base_url}?pCode={pcode}" + (f"&pg={page}" if page > 1 else "")
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -257,7 +271,7 @@ def main():
             seen[key] = []
 
         try:
-            posts = fetch_posts(cat["base_url"], cat["pcode"])
+            posts = fetch_all_posts(cat["base_url"], cat["pcode"])
             if key in fail_counts:
                 del fail_counts[key]
         except Exception as e:
@@ -299,7 +313,10 @@ def main():
                         if fail_counts[fkey] == 3:
                             warn_send_failure(cat, p)
                 time.sleep(0.5)
-            seen[key] = seen[key][-200:]
+            # 최근 200개만 남기되, 지금 게시판에 보이는 글(고정 공지 등)은 지우지 않음.
+            # 지우면 다음 실행에서 새 글로 보고 다시 알림을 보냄
+            visible = {p["idx"] for p in posts}
+            seen[key] = [i for i in seen[key][:-200] if i in visible] + seen[key][-200:]
             # 이번에 실패하지 않은 글의 전송 실패 횟수는 지움
             for fkey in [k for k in fail_counts if k.startswith(f"send:{key}:")]:
                 if fkey.split(":", 2)[2] not in failed_idx:
@@ -320,5 +337,49 @@ def main():
         print(f"\n새 글 {new_count}개 알림 전송 완료!")
 
 
+def run_send_test():
+    """실제 텔레그램으로 테스트 메시지 2개를 보내 전송 방식을 확인. seen 기록은 건드리지 않음.
+    Actions에서 test 입력을 켜고 실행하면 이 함수가 돎"""
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print("[테스트] 토큰/채팅ID가 없어 테스트할 수 없음")
+        return False
+    sample = {
+        "idx": "0",
+        "title": "[테스트] <2026 특수 기호 확인> Life & Career 세미나 (실제 공지 아님)",
+        "date": datetime.now().strftime("%Y-%m-%d"),
+        "author": "알림 봇",
+        "url": "https://www.dongseo.ac.kr/kr/?pCode=MN2000194&mode=view&idx=0",
+    }
+    cat = {"name": "전송 테스트", "emoji": "\U0001f9ea"}
+    results = []
+
+    # 1) 특수 기호를 바꾼 HTML 메시지가 첫 시도에 전송되는가 (개선 ①)
+    msg, _ = format_messages(cat, [sample], [])[0]
+    ok1 = post_telegram(msg, "HTML")
+    print(f"[테스트 1] 특수 기호를 바꾼 HTML 전송: {'성공' if ok1 else '실패'}")
+    results.append(ok1)
+    time.sleep(1)
+
+    # 2) 바꾸지 않은 '<'가 든 HTML은 거부되고 (실패 원인 재현), 일반 글자 재전송은 성공하는가 (개선 ③)
+    raw = (
+        f"\U0001f9ea <b>[동서대 전송 테스트] 일반 글자 재전송 확인</b>\n\n"
+        f"\U0001f4cc <b>{sample['title']}</b>\n"
+        f"\U0001f517 <a href=\"{sample['url']}\">바로가기</a>"
+    )
+    rejected = not post_telegram(raw, "HTML")
+    print(f"[테스트 2-가] 바꾸지 않은 '<' HTML 거부됨: {'예' if rejected else '아니오'}")
+    results.append(rejected)
+    time.sleep(1)
+    ok2 = post_telegram(to_plain_text(raw), None)
+    print(f"[테스트 2-나] 일반 글자 재전송: {'성공' if ok2 else '실패'}")
+    results.append(ok2)
+
+    passed = all(results)
+    print(f"\n[테스트 결과] {'모두 통과' if passed else '실패 있음'}")
+    return passed
+
+
 if __name__ == "__main__":
+    if "--test" in sys.argv:
+        sys.exit(0 if run_send_test() else 1)
     main()
