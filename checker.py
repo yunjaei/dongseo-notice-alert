@@ -106,6 +106,9 @@ def fetch_posts(base_url, pcode):
         if len(cells) >= 4:
             author = cells[-3].get_text(strip=True)
             date_text = cells[-2].get_text(strip=True)
+        # 학과 게시판은 작성자 칸이 없어 cells[-3]이 제목 칸이므로 작성자를 비움
+        if author == title:
+            author = ""
 
         detail_url = f"{base_url}?pCode={pcode}&mode=view&idx={idx}"
         posts.append({
@@ -153,11 +156,11 @@ def format_messages(cat, new_posts, keywords):
         matched = matches_keywords(p["title"], keywords)
         star = "⭐ " if matched else ""
         kw_tag = f"\n\U0001f3af 키워드: {', '.join(matched)}" if matched else ""
+        author_line = f"\n✍️ {p['author']}" if p["author"] else ""
         return [(
             f"{emoji} <b>[동서대 {label}] 새 글</b>\n\n"
             f"{star}\U0001f4cc <b>{p['title'][:80]}</b>\n"
-            f"\U0001f4c5 {p['date']}\n"
-            f"✍️ {p['author']}{kw_tag}\n\n"
+            f"\U0001f4c5 {p['date']}{author_line}{kw_tag}\n\n"
             f"\U0001f517 <a href=\"{p['url']}\">바로가기</a>"
         )]
 
